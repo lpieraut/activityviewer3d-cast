@@ -41,6 +41,9 @@
     last.style.display = 'block';
     return true;
   }
+  // Never on one sign alone that the new video plays: a Chromecast does not report the pictures of a covered video,
+  // and the TV would stay on the old one. The first pictures are blurred, hence the wait.
+  function dropSoon(pc, wait) { setTimeout(function () { if (pc === current) dropLast(); }, wait); }
   function dropLast() { last.style.display = 'none'; last.width = last.height = 0; }
   function close() { if (current) { current.onconnectionstatechange = null; current.close(); current = null; } video.srcObject = null; }
 
@@ -55,16 +58,14 @@
         if ('playoutDelayHint' in e.receiver) e.receiver.playoutDelayHint = 0;
         video.srcObject = new MediaStream([e.track]);
         video.play().catch(function () { });
-        // The first pictures are blurred: a little later.
-        if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(function () {
-          setTimeout(function () { if (pc === current) dropLast(); }, 700);
-        });
+        if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(function () { dropSoon(pc, 700); });
       };
       pc.onconnectionstatechange = function () {
         if (pc !== current) return;
         reply({ type: 'state', state: pc.connectionState });
         if (pc.connectionState === 'disconnected') show('Reconnecting…');
         if (pc.connectionState === 'connected' && video.videoWidth) show('');
+        if (pc.connectionState === 'connected') dropSoon(pc, 2500);
         if (pc.connectionState === 'failed') { close(); dropLast(); show('Connection lost'); }
       };
       await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
@@ -75,7 +76,7 @@
         pc.onicegatheringstatechange = function () { if (pc.iceGatheringState === 'complete') done(); };
         setTimeout(done, 3000);
       });
-      if (pc === current) reply({ type: 'answer', sdp: pc.localDescription.sdp });
+      if (pc === current) { reply({ type: 'answer', sdp: pc.localDescription.sdp }); dropSoon(pc, 6000); }
     } catch (e) {
       dropLast();
       show('The video could not start');
@@ -83,7 +84,7 @@
     }
   }
 
-  video.onplaying = function () { show(''); if (!video.requestVideoFrameCallback) dropLast(); };
+  video.onplaying = function () { show(''); dropSoon(current, 1000); };
   context.addCustomMessageListener(NAMESPACE, function (e) {
     if (e.data.type === 'offer') answer(e.senderId, e.data);
     else if (e.data.type === 'message') show(String(e.data.text || ''));
